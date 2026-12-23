@@ -1,0 +1,55 @@
+services:
+  db:
+    image: mysql:8.4
+    environment:
+      MYSQL_DATABASE: fullcycle
+      MYSQL_USER: app
+      MYSQL_PASSWORD: app_dev
+      MYSQL_RANDOM_ROOT_PASSWORD: "yes"
+    volumes:
+      - mysql_data:/var/lib/mysql
+      - mysql_ca:/certs
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - |
+          MYSQL_PWD="$$MYSQL_PASSWORD" mysql -h 127.0.0.1 -u "$$MYSQL_USER" -D "$$MYSQL_DATABASE" -e 'SELECT 1' || exit 1
+          if [ ! -s /certs/ca.pem ] || [ /var/lib/mysql/ca.pem -nt /certs/ca.pem ]; then
+            cp /var/lib/mysql/ca.pem /certs/ca.pem && chmod 644 /certs/ca.pem
+          fi
+      interval: 3s
+      timeout: 5s
+      retries: 30
+      start_period: 30s
+
+  node:
+    build: ./node
+    environment:
+      DB_HOST: db
+      DB_NAME: fullcycle
+      DB_USER: app
+      DB_PASSWORD: app_dev
+    volumes:
+      - ./node:/app
+      - /app/node_modules
+      - mysql_ca:/certs:ro
+    depends_on:
+      db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/health').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
+      interval: 3s
+      timeout: 5s
+      retries: 10
+
+  nginx:
+    build: ./nginx
+    ports:
+      - "8080:80"
+    depends_on:
+      node:
+        condition: service_healthy
+
+volumes:
+  mysql_data:
+  mysql_ca:
